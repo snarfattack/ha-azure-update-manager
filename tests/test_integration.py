@@ -52,7 +52,9 @@ async def test_install_non_admin_refused(hass: HomeAssistant, client, entry) -> 
     await hass.auth.async_create_user("Owner", group_ids=["system-admin"])  # first user = owner
     user = await hass.auth.async_create_user("Bob", group_ids=["system-users"])
     assert not user.is_admin
-    with pytest.raises(HomeAssistantError, match="Bob is not an administrator"):
+    # Newer HA (2026.10.4; not 2026.2.3) makes update.install admin-only itself and raises
+    # Unauthorized before our entity runs; older HA reaches our own async_require_admin check.
+    with pytest.raises(HomeAssistantError, match="Unauthorized|Bob is not an administrator"):
         await hass.services.async_call(
             "update", "install", {"entity_id": "update.t420"},
             blocking=True, context=Context(user_id=user.id),
