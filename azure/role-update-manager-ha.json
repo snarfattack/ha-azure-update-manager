@@ -1,0 +1,19 @@
+{
+  "Name": "Home Assistant Update Manager",
+  "IsCustom": true,
+  "Description": "Lets Home Assistant install updates, run assessments and restart Azure VMs and Arc-enabled servers through Azure Update Manager. Combine with Reader.",
+  "Actions": [
+    "Microsoft.Compute/virtualMachines/installPatches/action",
+    "Microsoft.Compute/virtualMachines/assessPatches/action",
+    "Microsoft.Compute/virtualMachines/restart/action",
+    "Microsoft.HybridCompute/machines/installPatches/action",
+    "Microsoft.HybridCompute/machines/assessPatches/action",
+    "Microsoft.HybridCompute/machines/runCommands/read",
+    "Microsoft.HybridCompute/machines/runCommands/write",
+    "Microsoft.HybridCompute/machines/runCommands/delete"
+  ],
+  "NotActions": [],
+  "AssignableScopes": [
+    "/subscriptions/00000000-0000-0000-0000-000000000000"
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Azure",
+        "description": "Use a service principal (app registration) that can read Resource Graph and run Update Manager actions. See the README for the role it needs.",
+        "data": {
+          "tenant_id": "Tenant ID",
+          "client_id": "Client (application) ID",
+          "client_secret": "Client secret",
+          "subscriptions": "Subscription IDs"
+        },
+        "data_description": {
+          "subscriptions": "One or more subscription IDs, separated by commas."
+        }
+      },
+      "reauth_confirm": {
+        "title": "New client secret",
+        "description": "Azure rejected the client secret (it may have expired). Enter a new one.",
+        "data": {
+          "client_secret": "Client secret"
+        }
+      }
+    },
+    "error": {
+      "invalid_guid": "This must be an ID in the form 00000000-0000-0000-0000-000000000000.",
+      "invalid_auth": "Sign-in failed. Check the tenant ID, client ID and secret.",
+      "forbidden": "Signed in, but not allowed to query Resource Graph. Give the service principal Reader on the subscription.",
+      "cannot_connect": "Could not reach Azure.",
+      "unknown": "Unexpected error, see the log."
+    },
+    "abort": {
+      "already_configured": "This service principal is already configured.",
+      "reauth_successful": "The new secret works."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Azure Update Manager options",
+        "data": {
+          "never_reboot": "Never restart during updates",
+          "exclude": "Hide machines",
+          "ignore_classifications": "Don't count these classifications",
+          "persistent_notifications": "Show notifications in Home Assistant",
+          "notify_services": "Also send to these notify actions",
+          "notify_success": "Notify on successful runs too",
+          "allow_automations": "Allow automations and scripts to install and restart"
+        },
+        "data_description": {
+          "never_reboot": "Updates install with restart set to Never; the machine shows 'Reboot required' and you restart it yourself with Install or the Restart button.",
+          "ignore_classifications": "For example Definition: Defender updates those by itself.",
+          "notify_services": "For example notify.mobile_app_my_phone.",
+          "allow_automations": "Install and Restart are otherwise only accepted from Home Assistant administrators."
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "restart": {
+        "name": "Restart"
+      }
+    },
+    "sensor": {
+      "last_run": {
+        "name": "Last update run"
+      }
+    }
+  }
+}

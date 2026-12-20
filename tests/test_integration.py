@@ -1,0 +1,138 @@
+"""End-to-end tests with a mocked Azure."""
+from __future__ import annotations
+
+import pytest
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+
+from .conftest import T420, iso
+
+
+async def _setup(hass: HomeAssistant, entry) -> None:
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_entities(hass: HomeAssistant, client, entry) -> None:
+    await _setup(hass, entry)
+    t420 = hass.states.get("update.t420")
+    assert t420.state == "on"
+    assert t420.attributes["latest_version"] == "2 updates"
+    assert hass.states.get("update.web1").state == "off"
+    assert hass.states.get("sensor.t420_last_update_run") is not None
+    assert hass.states.get("button.t420_restart").state == "unavailable"
+
+
+async def test_ignore_definitions(hass: HomeAssistant, client, entry) -> None:
+    entry = entry.__class__(
+        domain=entry.domain, unique_id="x", data=entry.data,
+        options={"ignore_classifications": ["Definition"]},
+    )
+    await _setup(hass, entry)
+    assert hass.states.get("update.t420").attributes["latest_version"] == "1 update"
+
+
+async def test_install_admin(hass: HomeAssistant, client, entry, hass_admin_user) -> None:
+    await _setup(hass, entry)
+    await hass.services.async_call(
+        "update", "install", {"entity_id": "update.t420"},
+        blocking=True, context=Context(user_id=hass_admin_user.id),
+    )
+    body = client.install_patches.call_args.args[1]
+    assert body["rebootSetting"] == "Never"          # T420 is in never_reboot
+    assert "windowsParameters" in body
+    state = hass.states.get("update.t420")
+    assert state.attributes["in_progress"] is True     # "Preparing"
+    assert state.attributes["update_percentage"] is None
+
+
+async def test_install_non_admin_refused(hass: HomeAssistant, client, entry) -> None:
+    await _setup(hass, entry)
+    await hass.auth.async_create_user("Owner", group_ids=["system-admin"])  # first user = owner
+    user = await hass.auth.async_create_user("Bob", group_ids=["system-users"])
+    assert not user.is_admin
+    with pytest.raises(HomeAssistantError, match="Bob is not an administrator"):
+        await hass.services.async_call(
+            "update", "install", {"entity_id": "update.t420"},
+            blocking=True, context=Context(user_id=user.id),
+        )
+    client.install_patches.assert_not_called()
+
+
+async def test_install_automation_refused(hass: HomeAssistant, client, entry) -> None:
+    await _setup(hass, entry)
+    with pytest.raises(HomeAssistantError, match="automations"):
+        await hass.services.async_call(
+            "update", "install", {"entity_id": "update.t420"}, blocking=True
+        )
+    client.install_patches.assert_not_called()
+
+
+async def test_progress_and_reboot_then_restart(
+    hass: HomeAssistant, client, entry, runs, hass_admin_user
+) -> None:
+    runs.append({"machineId": T420, "runId": "r1", "runStatus": "InProgress",
+                 "startedAt": iso(-5), "modifiedAt": iso(-1), "installed": 1,
+                 "failed": 0, "pending": 1, "reboot": "NotNeeded", "startedBy": "User"})
+    await _setup(hass, entry)
+    state = hass.states.get("update.t420")
+    assert state.attributes["in_progress"] is True
+    assert state.attributes["update_percentage"] == 50
+
+    runs[0].update(runStatus="CompletedWithWarnings", installed=2, pending=0,
+                   reboot="Required", modifiedAt=iso(0))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    state = hass.states.get("update.t420")
+    assert state.state == "on"
+    assert state.attributes["latest_version"] == "Reboot required"
+    assert hass.states.get("button.t420_restart").state != "unavailable"
+
+    # Install now means restart (Arc -> Run command)
+    await hass.services.async_call(
+        "update", "install", {"entity_id": "update.t420"},
+        blocking=True, context=Context(user_id=hass_admin_user.id),
+    )
+    client.install_patches.assert_not_called()
+    assert "shutdown.exe /r" in client.arc_run_command.call_args.args[3]
+    state = hass.states.get("update.t420")
+    assert state.attributes["in_progress"] is True
+    assert hass.states.get("button.t420_restart").state == "unavailable"
+
+
+async def test_success_clears_without_reassess(
+    hass: HomeAssistant, client, entry, runs
+) -> None:
+    runs.append({"machineId": T420, "runId": "r1", "runStatus": "Succeeded",
+                 "startedAt": iso(-5), "modifiedAt": iso(-1), "installed": 2,
+                 "failed": 0, "pending": 0, "reboot": "NotNeeded"})
+    await _setup(hass, entry)
+    assert hass.states.get("update.t420").state == "off"
+    client.assess_patches.assert_not_called()
+
+
+async def test_partial_failure_reassesses_once(
+    hass: HomeAssistant, client, entry, runs
+) -> None:
+    runs.append({"machineId": T420, "runId": "r1", "runStatus": "CompletedWithWarnings",
+                 "startedAt": iso(-5), "modifiedAt": iso(-1), "installed": 1,
+                 "failed": 1, "pending": 0, "reboot": "NotNeeded"})
+    await _setup(hass, entry)
+    state = hass.states.get("update.t420")
+    assert state.attributes["latest_version"] == "1 update"
+    assert "1 failed" in state.attributes["release_summary"]
+    await entry.runtime_data.async_refresh()
+    assert client.assess_patches.call_count == 1
+
+
+async def test_notification_on_new_run(hass: HomeAssistant, client, entry, runs) -> None:
+    await _setup(hass, entry)          # first poll: history only, no notification
+    runs.append({"machineId": T420, "runId": "r2", "runStatus": "Succeeded",
+                 "startedAt": iso(-3), "modifiedAt": iso(0), "installed": 1,
+                 "failed": 0, "pending": 0, "reboot": "NotNeeded"})
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    from homeassistant.components.persistent_notification import _async_get_or_create_notifications
+    notes = _async_get_or_create_notifications(hass)
+    assert any("Succeeded" in n["title"] for n in notes.values())
