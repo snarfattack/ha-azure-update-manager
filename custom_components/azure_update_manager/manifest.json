@@ -1,7 +1,13 @@
 {
   "domain": "azure_update_manager",
   "name": "Azure Update Manager",
-  "codeowners": ["@snarfattack"],
+  "categories": [
+    "computers_network.nas_servers",
+    "computers_network.cloud_developer_tools"
+  ],
+  "codeowners": [
+    "@snarfattack"
+  ],
   "config_flow": true,
   "dependencies": [],
   "documentation": "https://github.com/snarfattack/ha-azure-update-manager",

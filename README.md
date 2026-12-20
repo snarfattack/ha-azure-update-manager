@@ -94,7 +94,7 @@ then fail with a permission error.
 
 ### Manual
 
-Copy `custom_components/azure_update_manager` into your `config/custom_components/` folder and
+Copy `custom_components/azure_update_manager` (including its `brand` folder) into your `config/custom_components/` folder and
 restart Home Assistant.
 
 ## Configuration
