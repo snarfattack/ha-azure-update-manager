@@ -47,13 +47,19 @@ def runs():
 
 
 @pytest.fixture
-def client(assessments, runs):
+def machines():
+    return [{"machineId": T420}, {"machineId": WEB}]
+
+
+@pytest.fixture
+def client(machines, assessments, runs):
     with patch(
         "custom_components.azure_update_manager.AzureClient", autospec=True
     ) as cls, patch(
         "custom_components.azure_update_manager.config_flow.AzureClient", new=cls
     ):
         inst = cls.return_value
+        inst.machines = AsyncMock(side_effect=lambda: machines)
         inst.assessments = AsyncMock(side_effect=lambda: assessments)
         inst.runs = AsyncMock(side_effect=lambda: runs)
         inst.install_patches = AsyncMock(return_value="https://op/1")

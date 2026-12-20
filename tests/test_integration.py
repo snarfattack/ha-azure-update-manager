@@ -24,6 +24,17 @@ async def test_entities(hass: HomeAssistant, client, entry) -> None:
     assert hass.states.get("button.t420_restart").state == "unavailable"
 
 
+async def test_deleted_machine_hidden(hass: HomeAssistant, client, entry, assessments) -> None:
+    # Resource Graph still returns patch results of a deleted machine for a while.
+    gone = T420.replace("/T420", "/k8sn1")
+    assessments.append({"machineId": gone, "osType": "Linux", "runStatus": "Succeeded",
+                        "assessedAt": iso(-60), "rebootPending": False, "counts": {}})
+    await _setup(hass, entry)
+    assert hass.states.get("update.t420") is not None
+    assert hass.states.get("update.k8sn1") is None
+    assert "k8sn1" not in entry.runtime_data.data
+
+
 async def test_ignore_definitions(hass: HomeAssistant, client, entry) -> None:
     entry = entry.__class__(
         domain=entry.domain, unique_id="x", data=entry.data,

@@ -15,6 +15,14 @@ from .const import (
     API_VERSION_VM,
 )
 
+# Patch results stay in Resource Graph for a while after a machine is deleted, so only
+# machines that still exist are shown.
+MACHINES_QUERY = """
+resources
+| where type in~ ('microsoft.compute/virtualmachines', 'microsoft.hybridcompute/machines')
+| project machineId = id
+"""
+
 ASSESS_QUERY = """
 patchassessmentresources
 | where type in~ ('microsoft.compute/virtualmachines/patchassessmentresults',
@@ -153,6 +161,9 @@ class AzureClient:
             cols = [c["name"] for c in rows.get("columns", [])]
             rows = [dict(zip(cols, r, strict=False)) for r in rows.get("rows", [])]
         return rows
+
+    async def machines(self) -> list[dict[str, Any]]:
+        return await self.query(MACHINES_QUERY)
 
     async def assessments(self) -> list[dict[str, Any]]:
         return await self.query(ASSESS_QUERY)

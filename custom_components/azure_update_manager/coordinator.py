@@ -119,6 +119,11 @@ class AzureUpdateCoordinator(DataUpdateCoordinator[dict[str, MachineView]]):
 
     async def _async_update_data(self) -> dict[str, MachineView]:
         try:
+            existing = {
+                slugify_machine(m["machineId"].split("/")[-1])
+                for m in await self.client.machines()
+                if m.get("machineId")
+            }
             assessments = newest_per_machine(await self.client.assessments(), "assessedAt")
             runs = newest_per_machine(await self.client.runs(), "modifiedAt")
         except AzureAuthError as err:
@@ -131,7 +136,7 @@ class AzureUpdateCoordinator(DataUpdateCoordinator[dict[str, MachineView]]):
         first_run = not self.stored.get("initialized")
 
         for slug in sorted(set(assessments) | set(runs)):
-            if slug in excluded:
+            if slug in excluded or slug not in existing:
                 continue
             a = assessments.get(slug)
             r = runs.get(slug)
