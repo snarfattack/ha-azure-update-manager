@@ -52,7 +52,18 @@ def machines():
 
 
 @pytest.fixture
-def client(machines, assessments, runs):
+def patches():
+    # Matches the T420 assessment above: 1 Security + 1 Definition.
+    return [
+        {"machineId": T420, "patchName": "2026-12 Cumulative Update for Windows Server (KB5050001)",
+         "kbId": "5050001", "version": "", "classifications": ["Security"]},
+        {"machineId": T420, "patchName": "Security Intelligence Update for Microsoft Defender",
+         "kbId": "2267602", "version": "1.421.0.0", "classifications": ["Definition"]},
+    ]
+
+
+@pytest.fixture
+def client(machines, assessments, runs, patches):
     with patch(
         "custom_components.azure_update_manager.AzureClient", autospec=True
     ) as cls, patch(
@@ -62,6 +73,7 @@ def client(machines, assessments, runs):
         inst.machines = AsyncMock(side_effect=lambda: machines)
         inst.assessments = AsyncMock(side_effect=lambda: assessments)
         inst.runs = AsyncMock(side_effect=lambda: runs)
+        inst.patches = AsyncMock(side_effect=lambda: patches)
         inst.install_patches = AsyncMock(return_value="https://op/1")
         inst.assess_patches = AsyncMock()
         inst.operation_status = AsyncMock(return_value={"status": "InProgress"})

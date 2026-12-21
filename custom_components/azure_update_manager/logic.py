@@ -78,6 +78,58 @@ def newest_per_machine(rows: list[dict[str, Any]], time_field: str) -> dict[str,
     return {slug: row for slug, (_t, row) in latest.items()}
 
 
+MAX_LISTED_PATCHES = 100
+
+
+def patches_per_machine(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Group patch rows by machine slug, dropping duplicates (differently-cased IDs)."""
+    result: dict[str, list[dict[str, Any]]] = {}
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows:
+        mid = row.get("machineId") or ""
+        name = row.get("patchName") or ""
+        if not mid or not name:
+            continue
+        slug = slugify_machine(mid.split("/")[-1])
+        key = (slug, name, row.get("version") or "")
+        if key in seen:
+            continue
+        seen.add(key)
+        classes = row.get("classifications") or []
+        if isinstance(classes, str):
+            classes = [classes]
+        result.setdefault(slug, []).append({
+            "name": name,
+            "kb": row.get("kbId") or "",
+            "version": row.get("version") or "",
+            "classifications": [str(c) for c in classes],
+        })
+    return result
+
+
+def patch_line(patch: dict[str, Any]) -> str:
+    name = patch["name"]
+    kb = patch.get("kb")
+    if kb and kb not in name:
+        name += f" (KB{kb})"
+    version = patch.get("version")
+    if version and version not in name:
+        name += f" {version}"
+    classes = ", ".join(patch.get("classifications") or [])
+    return f"- {name}" + (f" · {classes}" if classes else "")
+
+
+def release_notes(view: MachineView) -> str | None:
+    """Markdown list of the pending updates, for the update dialog."""
+    if not view.patches:
+        return None
+    lines = [patch_line(p) for p in view.patches[:MAX_LISTED_PATCHES]]
+    more = len(view.patches) - MAX_LISTED_PATCHES
+    if more > 0:
+        lines.append(f"- … and {more} more")
+    return "\n".join(lines)
+
+
 @dataclass
 class MachineView:
     """Everything the entities need for one machine."""
@@ -96,6 +148,8 @@ class MachineView:
     pending_counts: dict[str, int] = field(default_factory=dict)
     assessed_at: str | None = None
     last_run: dict[str, Any] | None = None
+    # Pending patches from the assessment; empty while a finished run is newer (stale list).
+    patches: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def is_arc(self) -> bool:
@@ -111,6 +165,7 @@ def build_view(
     request: dict[str, Any] | None = None,
     restart: dict[str, Any] | None = None,
     ignore_classifications: list[str] | None = None,
+    patches: list[dict[str, Any]] | None = None,
     to_local=lambda dt: dt,
 ) -> MachineView:
     """Work out the state of one machine.
@@ -158,6 +213,15 @@ def build_view(
             text += " · reboot pending"
         view.summary = f"{text} (assessed {local(a.get('assessedAt'))}, {a.get('runStatus') or ''})"
         view.restart_needed = reboot_pending
+        # A patch counts unless all of its classifications are ignored (same as the counts).
+        view.patches = sorted(
+            (
+                p for p in (patches or [])
+                if not p["classifications"]
+                or any(c.lower() not in ignore for c in p["classifications"])
+            ),
+            key=lambda p: p["name"].lower(),
+        )
 
     # 0. Restart requested from HA: busy until a fresh assessment arrives
     if restart:

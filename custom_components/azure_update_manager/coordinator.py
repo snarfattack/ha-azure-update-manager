@@ -40,6 +40,7 @@ from .logic import (
     is_failed_run,
     newest_per_machine,
     parse_time,
+    patches_per_machine,
     reboot_needed,
     run_is_finished,
     run_started_after,
@@ -130,6 +131,11 @@ class AzureUpdateCoordinator(DataUpdateCoordinator[dict[str, MachineView]]):
             raise ConfigEntryAuthFailed(str(err)) from err
         except AzureError as err:
             raise UpdateFailed(f"Azure query failed: {err}") from err
+        try:  # only for the list in the update dialog: never fail the poll over it
+            patches = patches_per_machine(await self.client.patches())
+        except AzureError as err:
+            _LOGGER.debug("Could not read the pending patch list: %s", err)
+            patches = {}
 
         result: dict[str, MachineView] = {}
         excluded = self.excluded
@@ -159,6 +165,7 @@ class AzureUpdateCoordinator(DataUpdateCoordinator[dict[str, MachineView]]):
                 request=request,
                 restart=restart,
                 ignore_classifications=self._opt(OPT_IGNORE_CLASSIFICATIONS, []),
+                patches=patches.get(slug),
                 to_local=dt_util.as_local,
             )
             if note:

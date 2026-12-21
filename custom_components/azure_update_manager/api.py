@@ -36,6 +36,18 @@ patchassessmentresources
           counts        = properties.availablePatchCountByClassification
 """
 
+PATCHES_QUERY = """
+patchassessmentresources
+| where type in~ ('microsoft.compute/virtualmachines/patchassessmentresults/softwarepatches',
+                  'microsoft.hybridcompute/machines/patchassessmentresults/softwarepatches')
+| extend machineId = substring(id, 0, indexof(tolower(id), '/patchassessmentresults'))
+| project machineId,
+          patchName       = tostring(properties.patchName),
+          kbId            = tostring(properties.kbId),
+          version         = tostring(properties.version),
+          classifications = properties.classifications
+"""
+
 RUNS_QUERY = """
 patchinstallationresources
 | where type in~ ('microsoft.compute/virtualmachines/patchinstallationresults',
@@ -150,20 +162,32 @@ class AzureClient:
             return op, data
 
     async def query(self, kql: str) -> list[dict[str, Any]]:
-        """Run a Resource Graph query across the configured subscriptions."""
-        _, res = await self.request(
-            "POST",
-            f"/providers/Microsoft.ResourceGraph/resources?api-version={API_VERSION_ARG}",
-            {"subscriptions": self.subscriptions, "query": kql},
-        )
-        rows = res.get("data", [])
-        if isinstance(rows, dict):  # older response shape
-            cols = [c["name"] for c in rows.get("columns", [])]
-            rows = [dict(zip(cols, r, strict=False)) for r in rows.get("rows", [])]
-        return rows
+        """Run a Resource Graph query across the configured subscriptions, all pages."""
+        result: list[dict[str, Any]] = []
+        options: dict[str, Any] = {"$top": 1000}
+        for _page in range(20):
+            _, res = await self.request(
+                "POST",
+                f"/providers/Microsoft.ResourceGraph/resources?api-version={API_VERSION_ARG}",
+                {"subscriptions": self.subscriptions, "query": kql, "options": options},
+            )
+            rows = res.get("data", [])
+            if isinstance(rows, dict):  # older response shape
+                cols = [c["name"] for c in rows.get("columns", [])]
+                rows = [dict(zip(cols, r, strict=False)) for r in rows.get("rows", [])]
+            result.extend(rows)
+            skip = res.get("$skipToken")
+            if not skip:
+                break
+            options = {"$top": 1000, "$skipToken": skip}
+        return result
 
     async def machines(self) -> list[dict[str, Any]]:
         return await self.query(MACHINES_QUERY)
+
+    async def patches(self) -> list[dict[str, Any]]:
+        """Pending patches of the latest assessment, one row per patch."""
+        return await self.query(PATCHES_QUERY)
 
     async def assessments(self) -> list[dict[str, Any]]:
         return await self.query(ASSESS_QUERY)

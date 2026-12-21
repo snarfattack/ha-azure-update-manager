@@ -10,6 +10,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import LATEST_CURRENT
 from .coordinator import AzureUpdateConfigEntry, AzureUpdateCoordinator
 from .entity import AzureMachineEntity, add_machine_entities, async_require_admin
+from .logic import release_notes
 
 PARALLEL_UPDATES = 0
 
@@ -29,7 +30,11 @@ class AzureMachineUpdate(AzureMachineEntity, UpdateEntity):
     """Pending updates of one machine, with Install (and restart when that's all that's left)."""
 
     _attr_name = None  # use the device (machine) name
-    _attr_supported_features = UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
+    _attr_supported_features = (
+        UpdateEntityFeature.INSTALL
+        | UpdateEntityFeature.PROGRESS
+        | UpdateEntityFeature.RELEASE_NOTES
+    )
 
     def __init__(self, coordinator: AzureUpdateCoordinator, slug: str) -> None:
         super().__init__(coordinator, slug, "update")
@@ -59,6 +64,10 @@ class AzureMachineUpdate(AzureMachineEntity, UpdateEntity):
     @property
     def release_summary(self) -> str | None:
         return self.view.summary[:255] if self.view else None
+
+    async def async_release_notes(self) -> str | None:
+        """The pending updates, listed in the update dialog."""
+        return release_notes(self.view) if self.view else None
 
     async def async_install(self, version: str | None, backup: bool, **kwargs: Any) -> None:
         who = await async_require_admin(

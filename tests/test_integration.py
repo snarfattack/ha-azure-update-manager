@@ -139,6 +139,61 @@ async def test_partial_failure_reassesses_once(
     assert client.assess_patches.call_count == 1
 
 
+async def _release_notes(hass: HomeAssistant, hass_ws_client, entity_id: str) -> str | None:
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "update/release_notes", "entity_id": entity_id})
+    msg = await ws.receive_json()
+    assert msg["success"], msg
+    return msg["result"]
+
+
+async def test_release_notes_list_patches(
+    hass: HomeAssistant, client, entry, hass_ws_client
+) -> None:
+    await _setup(hass, entry)
+    notes = await _release_notes(hass, hass_ws_client, "update.t420")
+    assert notes == (
+        "- 2026-12 Cumulative Update for Windows Server (KB5050001) · Security\n"
+        "- Security Intelligence Update for Microsoft Defender (KB2267602) 1.421.0.0 · Definition"
+    )
+    assert await _release_notes(hass, hass_ws_client, "update.web1") is None
+
+
+async def test_release_notes_skip_ignored_classifications(
+    hass: HomeAssistant, client, entry, hass_ws_client
+) -> None:
+    entry = entry.__class__(
+        domain=entry.domain, unique_id="x", data=entry.data,
+        options={"ignore_classifications": ["Definition"]},
+    )
+    await _setup(hass, entry)
+    notes = await _release_notes(hass, hass_ws_client, "update.t420")
+    assert "KB5050001" in notes
+    assert "Defender" not in notes
+
+
+async def test_release_notes_hidden_after_finished_run(
+    hass: HomeAssistant, client, entry, runs, hass_ws_client
+) -> None:
+    # The run is newer than the assessment, so the patch list is stale: don't show it.
+    runs.append({"machineId": T420, "runId": "r1", "runStatus": "CompletedWithWarnings",
+                 "startedAt": iso(-5), "modifiedAt": iso(-1), "installed": 1,
+                 "failed": 1, "pending": 0, "reboot": "NotNeeded"})
+    await _setup(hass, entry)
+    assert await _release_notes(hass, hass_ws_client, "update.t420") is None
+
+
+async def test_patch_list_failure_does_not_fail_poll(
+    hass: HomeAssistant, client, entry, hass_ws_client
+) -> None:
+    from custom_components.azure_update_manager.api import AzureError
+
+    client.patches.side_effect = AzureError(500, "boom")
+    await _setup(hass, entry)
+    assert hass.states.get("update.t420").attributes["latest_version"] == "2 updates"
+    assert await _release_notes(hass, hass_ws_client, "update.t420") is None
+
+
 async def test_notification_on_new_run(hass: HomeAssistant, client, entry, runs) -> None:
     await _setup(hass, entry)          # first poll: history only, no notification
     runs.append({"machineId": T420, "runId": "r2", "runStatus": "Succeeded",
