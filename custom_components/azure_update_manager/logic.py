@@ -120,14 +120,18 @@ def patch_line(patch: dict[str, Any]) -> str:
 
 
 def release_notes(view: MachineView) -> str | None:
-    """Markdown list of the pending updates, for the update dialog."""
-    if not view.patches:
-        return None
-    lines = [patch_line(p) for p in view.patches[:MAX_LISTED_PATCHES]]
-    more = len(view.patches) - MAX_LISTED_PATCHES
-    if more > 0:
-        lines.append(f"- … and {more} more")
-    return "\n".join(lines)
+    """Status line plus the pending updates, for the update dialog.
+
+    The dialog shows release notes instead of release_summary, so the summary leads here.
+    """
+    parts = [view.summary] if view.summary else []
+    if view.patches:
+        lines = [patch_line(p) for p in view.patches[:MAX_LISTED_PATCHES]]
+        more = len(view.patches) - MAX_LISTED_PATCHES
+        if more > 0:
+            lines.append(f"- … and {more} more")
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts) or None
 
 
 @dataclass
@@ -166,6 +170,8 @@ def build_view(
     restart: dict[str, Any] | None = None,
     ignore_classifications: list[str] | None = None,
     patches: list[dict[str, Any]] | None = None,
+    now: datetime | None = None,
+    may_restart: bool = True,
     to_local=lambda dt: dt,
 ) -> MachineView:
     """Work out the state of one machine.
@@ -214,6 +220,7 @@ def build_view(
         view.summary = f"{text} (assessed {local(a.get('assessedAt'))}, {a.get('runStatus') or ''})"
         view.restart_needed = reboot_pending
         # A patch counts unless all of its classifications are ignored (same as the counts).
+        # Nothing pending per the counts: list nothing, even if old patch rows linger.
         view.patches = sorted(
             (
                 p for p in (patches or [])
@@ -221,7 +228,7 @@ def build_view(
                 or any(c.lower() not in ignore for c in p["classifications"])
             ),
             key=lambda p: p["name"].lower(),
-        )
+        ) if total else []
 
     # 0. Restart requested from HA: busy until a fresh assessment arrives
     if restart:
@@ -265,16 +272,21 @@ def build_view(
         if run_total:
             view.percentage = int(done * 100 / run_total)
             progress = f"{done} of {run_total} done" + (f", {failed} failed" if failed else "")
-        else:
-            # Azure reports no counts while the machine is still searching and downloading
-            view.percentage = 0
-            progress = (
-                "searching and downloading"
-                + (f" ({n_updates(total)} to install)" if total else "")
-                + ", Azure reports counts once installing starts"
-            )
-        view.summary = f"Installing: {progress}"
-        view.last_result = f"{local(run.get('startedAt'))} Installing: {progress}{by}"
+            view.summary = f"Installing: {progress}"
+            view.last_result = f"{local(run.get('startedAt'))} Installing: {progress}{by}"
+            return view
+        # No counts yet. Linux runs report none until the run (and its reboot) is over.
+        view.percentage = 0
+        started = parse_time(run.get("startedAt"))
+        running = ""
+        if now and started:
+            running = f", running {max(0, int((now - started).total_seconds() // 60))} min"
+        what = f"Installing {n_updates(total)}" if total else "Installing"
+        view.summary = (
+            f"{what}{running}. Azure reports counts when the run finishes"
+            + ("; the machine may restart." if may_restart else ".")
+        )
+        view.last_result = f"{local(run.get('startedAt'))} {what}{by}{running}"
         return view
 
     when = local(run.get("modifiedAt"))

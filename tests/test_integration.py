@@ -5,7 +5,7 @@ import pytest
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .conftest import T420, iso
+from .conftest import T420, WEB, iso
 
 
 async def _setup(hass: HomeAssistant, entry) -> None:
@@ -152,11 +152,51 @@ async def test_release_notes_list_patches(
 ) -> None:
     await _setup(hass, entry)
     notes = await _release_notes(hass, hass_ws_client, "update.t420")
-    assert notes == (
+    summary, patch_list = notes.split("\n\n")
+    assert summary.startswith("Security: 1, Definition: 1 (assessed ")
+    assert patch_list == (
         "- 2026-12 Cumulative Update for Windows Server (KB5050001) · Security\n"
         "- Security Intelligence Update for Microsoft Defender (KB2267602) 1.421.0.0 · Definition"
     )
-    assert await _release_notes(hass, hass_ws_client, "update.web1") is None
+    web = await _release_notes(hass, hass_ws_client, "update.web1")
+    assert web.startswith("No pending updates")
+    assert "\n- " not in web
+
+
+async def test_release_notes_ignore_lingering_patch_rows(
+    hass: HomeAssistant, client, entry, patches, hass_ws_client
+) -> None:
+    # Assessment says nothing is pending, but old patch rows are still in Resource Graph.
+    patches.append({"machineId": WEB, "patchName": "openssl", "kbId": "",
+                    "version": "3.0.13", "classifications": ["Security"]})
+    await _setup(hass, entry)
+    assert "openssl" not in await _release_notes(hass, hass_ws_client, "update.web1")
+
+
+@pytest.mark.parametrize(
+    ("entity", "machine", "expected"),
+    [
+        # web1: Linux, may restart, nothing counted in the assessment
+        ("update.web1", WEB, "Installing, running 12 min. Azure reports counts when the run "
+                             "finishes; the machine may restart."),
+        # T420: in never_reboot
+        ("update.t420", T420, "Installing 2 updates, running 12 min. Azure reports counts when "
+                              "the run finishes."),
+    ],
+)
+async def test_installing_without_counts(
+    hass: HomeAssistant, client, entry, runs, hass_ws_client, entity, machine, expected
+) -> None:
+    runs.append({"machineId": machine, "runId": "r1", "runStatus": "InProgress",
+                 "startedAt": iso(-12.5), "modifiedAt": iso(-1), "installed": 0,
+                 "failed": 0, "pending": 0, "reboot": "NotNeeded", "startedBy": "User"})
+    await _setup(hass, entry)
+    state = hass.states.get(entity)
+    assert state.attributes["in_progress"] is True
+    assert state.attributes["update_percentage"] == 0
+    assert state.attributes["release_summary"] == expected
+    notes = await _release_notes(hass, hass_ws_client, entity)
+    assert notes.startswith(expected)
 
 
 async def test_release_notes_skip_ignored_classifications(
@@ -180,7 +220,9 @@ async def test_release_notes_hidden_after_finished_run(
                  "startedAt": iso(-5), "modifiedAt": iso(-1), "installed": 1,
                  "failed": 1, "pending": 0, "reboot": "NotNeeded"})
     await _setup(hass, entry)
-    assert await _release_notes(hass, hass_ws_client, "update.t420") is None
+    notes = await _release_notes(hass, hass_ws_client, "update.t420")
+    assert "1 failed" in notes
+    assert "KB5050001" not in notes
 
 
 async def test_patch_list_failure_does_not_fail_poll(
@@ -191,7 +233,7 @@ async def test_patch_list_failure_does_not_fail_poll(
     client.patches.side_effect = AzureError(500, "boom")
     await _setup(hass, entry)
     assert hass.states.get("update.t420").attributes["latest_version"] == "2 updates"
-    assert await _release_notes(hass, hass_ws_client, "update.t420") is None
+    assert "KB" not in await _release_notes(hass, hass_ws_client, "update.t420")
 
 
 async def test_notification_on_new_run(hass: HomeAssistant, client, entry, runs) -> None:

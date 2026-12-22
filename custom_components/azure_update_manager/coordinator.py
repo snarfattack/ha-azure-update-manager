@@ -166,6 +166,8 @@ class AzureUpdateCoordinator(DataUpdateCoordinator[dict[str, MachineView]]):
                 restart=restart,
                 ignore_classifications=self._opt(OPT_IGNORE_CLASSIFICATIONS, []),
                 patches=patches.get(slug),
+                now=dt_util.utcnow(),
+                may_restart=slug not in self.never_reboot,
                 to_local=dt_util.as_local,
             )
             if note:
